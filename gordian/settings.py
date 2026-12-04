@@ -4,10 +4,11 @@ ensure_config adds new keys without replacing the lists you already saved.
 The _comment string at the top of the file is the same rules, written out for
 someone editing the JSON by hand. * in a process name is a wildcard.
 
-write_scan_lists is what Scan's Lock in button stores: productive and reward
-processes, plus productive and reward title keywords for sites.
-write_edited_lists is the Edit lists window. It stores those four groups and
-also browsers, ignored programs, and game folders.
+write_scan_lists is what Scan's Lock in button stores: productive, reward, and
+neutral processes, plus the matching title keywords for sites.
+write_edited_lists is the Edit lists window. It stores those groups and also
+browsers, ignored programs, and game folders. Neutral programs neither earn
+nor spend, and are not drawn on the chart.
 """
 
 from __future__ import annotations
@@ -23,9 +24,12 @@ COMMENT = (
     "Time on a work program counts only while it is the window in front of you "
     "and you have used the keyboard or mouse within idle_seconds. Steam, reward "
     "programs, fullscreen games, and games installed through Steam, Epic, GOG, "
-    "or Paradox spend free time whenever they are in front. A browser counts as "
+    "or Paradox spend free time while in front, until reward_idle_seconds of no "
+    "keyboard or mouse input, after which that stretch is neutral. A browser counts as "
     "reward when its window title contains a reward_title_keyword, such as YouTube, "
     "and as work when the title contains a productive_title_keyword. "
+    "neutral_processes and neutral_title_keywords are neither: they do not earn "
+    "or spend, and they are not plotted. "
     "With no free time left, a reward program gets a warning, a second warning "
     "1 minute later, and that window closes at 5 minutes. A schedule block can "
     "turn lockdown on for those hours: unproductive programs stay closed and new "
@@ -137,13 +141,16 @@ def parse_milestones(value) -> tuple[Milestone, ...]:
 @dataclass
 class Settings:
     idle_seconds: float
+    reward_idle_seconds: float
     work_minutes: float
     reward_minutes: float
     poll_seconds: float
     productive_processes: list[str]
     reward_processes: list[str]
+    neutral_processes: list[str]
     reward_title_keywords: list[str]
     productive_title_keywords: list[str]
+    neutral_title_keywords: list[str]
     browser_processes: list[str]
     game_path_markers: list[str]
     ignored_processes: list[str]
@@ -155,13 +162,16 @@ class Settings:
 def default_settings() -> Settings:
     return Settings(
         idle_seconds=60,
+        reward_idle_seconds=600,
         work_minutes=25,
         reward_minutes=10,
         poll_seconds=1,
         productive_processes=list(PRODUCTIVE),
         reward_processes=list(REWARD_PROCESSES),
+        neutral_processes=[],
         reward_title_keywords=list(KEYWORDS),
         productive_title_keywords=[],
+        neutral_title_keywords=[],
         browser_processes=list(BROWSERS),
         game_path_markers=list(GAME_PATH_MARKERS),
         ignored_processes=list(IGNORED_PROCESSES),
@@ -176,13 +186,16 @@ def default_document() -> dict:
     return {
         "_comment": COMMENT,
         "idle_seconds": settings.idle_seconds,
+        "reward_idle_seconds": settings.reward_idle_seconds,
         "work_minutes": settings.work_minutes,
         "reward_minutes": settings.reward_minutes,
         "poll_seconds": settings.poll_seconds,
         "productive_processes": list(settings.productive_processes),
         "reward_processes": list(settings.reward_processes),
+        "neutral_processes": list(settings.neutral_processes),
         "reward_title_keywords": list(settings.reward_title_keywords),
         "productive_title_keywords": list(settings.productive_title_keywords),
+        "neutral_title_keywords": list(settings.neutral_title_keywords),
         "browser_processes": list(settings.browser_processes),
         "game_path_markers": list(settings.game_path_markers),
         "ignored_processes": list(settings.ignored_processes),
@@ -232,12 +245,19 @@ def write_milestones(path: Path, items: tuple[Milestone, ...] | list[Milestone])
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def write_process_lists(path: Path, productive: list[str], reward: list[str]) -> None:
+def write_process_lists(
+    path: Path,
+    productive: list[str],
+    reward: list[str],
+    neutral: list[str] | None = None,
+) -> None:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("config.json must be a JSON object.")
     data["productive_processes"] = list(productive)
     data["reward_processes"] = list(reward)
+    if neutral is not None:
+        data["neutral_processes"] = list(neutral)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
@@ -250,6 +270,8 @@ def write_edited_lists(
     browsers: list[str],
     ignored: list[str],
     game_paths: list[str],
+    neutral: list[str] | None = None,
+    neutral_sites: list[str] | None = None,
 ) -> None:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -261,6 +283,10 @@ def write_edited_lists(
     data["browser_processes"] = list(browsers)
     data["ignored_processes"] = list(ignored)
     data["game_path_markers"] = list(game_paths)
+    if neutral is not None:
+        data["neutral_processes"] = list(neutral)
+    if neutral_sites is not None:
+        data["neutral_title_keywords"] = list(neutral_sites)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
@@ -270,6 +296,8 @@ def write_scan_lists(
     reward: list[str],
     productive_sites: list[str],
     reward_sites: list[str],
+    neutral: list[str] | None = None,
+    neutral_sites: list[str] | None = None,
 ) -> None:
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -278,6 +306,10 @@ def write_scan_lists(
     data["reward_processes"] = list(reward)
     data["productive_title_keywords"] = list(productive_sites)
     data["reward_title_keywords"] = list(reward_sites)
+    if neutral is not None:
+        data["neutral_processes"] = list(neutral)
+    if neutral_sites is not None:
+        data["neutral_title_keywords"] = list(neutral_sites)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
@@ -405,6 +437,9 @@ def parse_config(path: Path) -> Settings:
     base = default_settings()
     return Settings(
         idle_seconds=require_number(data, "idle_seconds", base.idle_seconds, minimum=1),
+        reward_idle_seconds=require_number(
+            data, "reward_idle_seconds", base.reward_idle_seconds, minimum=1
+        ),
         work_minutes=require_number(data, "work_minutes", base.work_minutes, minimum=1),
         reward_minutes=require_number(data, "reward_minutes", base.reward_minutes, minimum=0),
         poll_seconds=require_number(
@@ -414,11 +449,15 @@ def parse_config(path: Path) -> Settings:
             data, "productive_processes", base.productive_processes
         ),
         reward_processes=require_strings(data, "reward_processes", base.reward_processes),
+        neutral_processes=require_strings(data, "neutral_processes", base.neutral_processes),
         reward_title_keywords=require_strings(
             data, "reward_title_keywords", base.reward_title_keywords
         ),
         productive_title_keywords=require_strings(
             data, "productive_title_keywords", base.productive_title_keywords
+        ),
+        neutral_title_keywords=require_strings(
+            data, "neutral_title_keywords", base.neutral_title_keywords
         ),
         browser_processes=require_strings(data, "browser_processes", base.browser_processes),
         game_path_markers=require_strings(data, "game_path_markers", base.game_path_markers),

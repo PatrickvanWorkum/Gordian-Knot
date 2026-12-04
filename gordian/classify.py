@@ -6,10 +6,11 @@ page you marked as work counts as work. Then reward processes, reward title
 keywords, and the game check. Anything left is neutral and does not move the
 balance.
 
-Spend ignores idle time. Earn stops when the keyboard and mouse have been
-still for idle_seconds. The lock screen is not itself a program you chose: it
-keeps the previous spend going, and turns work into idle so a locked laptop
-does not earn.
+Earn stops when the keyboard and mouse have been still for idle_seconds.
+Spend stops after reward_idle_seconds of no input and becomes neutral, so a
+YouTube tab left running through dinner does not keep burning free time. The
+lock screen is not itself a program you chose: it keeps the previous spend
+going, and turns work into idle so a locked laptop does not earn.
 """
 
 from __future__ import annotations
@@ -58,13 +59,22 @@ def classify(
     if _matches(process, settings.productive_processes):
         return "productive"
     folded = f"{title} {site_match(url)}"
-    letters = _letters(folded) if settings.productive_title_keywords or settings.reward_title_keywords else ""
+    need_letters = (
+        settings.productive_title_keywords
+        or settings.reward_title_keywords
+        or settings.neutral_title_keywords
+    )
+    letters = _letters(folded) if need_letters else ""
     if any(listed_in(folded, keyword, letters) for keyword in settings.productive_title_keywords):
         return "productive"
     if _matches(process, settings.reward_processes):
         return "reward"
     if any(listed_in(folded, keyword, letters) for keyword in settings.reward_title_keywords):
         return "reward"
+    if _matches(process, settings.neutral_processes):
+        return "neutral"
+    if any(listed_in(folded, keyword, letters) for keyword in settings.neutral_title_keywords):
+        return "neutral"
     if _is_game(process, path, fullscreen, settings):
         return "reward"
     return "neutral"
@@ -98,9 +108,16 @@ def _is_game(process: str, path: str, fullscreen: bool, settings: Settings) -> b
     return fullscreen
 
 
-def focus_of(category: str, idle_seconds: float, idle_limit: float) -> str:
+def focus_of(
+    category: str,
+    idle_seconds: float,
+    idle_limit: float,
+    reward_idle: float = 600,
+) -> str:
     """Pause helper: productive / idle / unproductive / other from one classify."""
     if category == "reward":
+        if idle_seconds >= reward_idle:
+            return "other"
         return "unproductive"
     if category == "productive" and idle_seconds < idle_limit:
         return "productive"
@@ -129,8 +146,9 @@ def _decision(sample, settings: Settings, memory: Memory, category: str | None =
     url = getattr(sample, "url", "") or ""
     if category is None:
         category = classify(process, title, settings, path=path, fullscreen=fullscreen, url=url)
+    reward_idle = float(getattr(settings, "reward_idle_seconds", 600) or 600)
     if category == "reward":
-        kind = "spend"
+        kind = "neutral" if sample.idle_seconds >= reward_idle else "spend"
     elif sample.idle_seconds >= settings.idle_seconds:
         kind = "idle"
     elif category == "productive":

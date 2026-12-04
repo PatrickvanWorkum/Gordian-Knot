@@ -1,6 +1,7 @@
 {
   "_comment": "Copy this file to config.json, or just launch the app once and it will create config.json with these defaults. Edit lists in the app when you can; hand-edit only if you need to. * in a process name is a wildcard. work_minutes of work earns reward_minutes of free time.",
   "idle_seconds": 60,
+  "reward_idle_seconds": 600,
   "work_minutes": 25,
   "reward_minutes": 10,
   "poll_seconds": 1,

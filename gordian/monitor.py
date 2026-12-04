@@ -565,7 +565,7 @@ def _covers_screen(hwnd) -> bool:
 # Title-bar logo items. Windows uses the low 4 bits of a system command itself,
 # so each id is a multiple of 16. Passing one of these to the default window
 # procedure destroys the window, which is why a choice must be swallowed here.
-LOGO_COMMANDS = frozenset({0x0100, 0x0110, 0x0120, 0x0130, 0x0140, 0x0150, 0x0160})
+LOGO_COMMANDS = frozenset({0x0100, 0x0110, 0x0120, 0x0130, 0x0140, 0x0150, 0x0160, 0x0170})
 
 
 def logo_command(wparam: int) -> int:
@@ -638,13 +638,21 @@ def watch_shutdown(root, callback) -> None:
         )
 
 
-def install_logo_menu(root, items: list[tuple[int, str]]) -> None:
-    """Put commands at the top of the menu opened by the title-bar logo."""
+def install_logo_menu(root, items: list) -> None:
+    """Put commands at the top of the menu opened by the title-bar logo.
+
+    Each item is either (command_id, label), (command_id, label, checked), or
+    (submenu_label, [(command_id, label) | (command_id, label, checked), ...]).
+    """
     session = ctypes.WinDLL("user32", use_last_error=True)
     session.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
     session.GetAncestor.restype = wintypes.HWND
     session.GetSystemMenu.argtypes = [wintypes.HWND, wintypes.BOOL]
     session.GetSystemMenu.restype = wintypes.HMENU
+    session.CreatePopupMenu.argtypes = []
+    session.CreatePopupMenu.restype = wintypes.HMENU
+    session.DestroyMenu.argtypes = [wintypes.HMENU]
+    session.DestroyMenu.restype = wintypes.BOOL
     session.InsertMenuW.argtypes = [
         wintypes.HMENU,
         wintypes.UINT,
@@ -661,12 +669,36 @@ def install_logo_menu(root, items: list[tuple[int, str]]) -> None:
             handles.append(hwnd)
     by_position = 0x0400
     separator = 0x0800
+    popup = 0x0010
+    checked = 0x0008
+    for old in getattr(root, "_logo_popups", []) or []:
+        try:
+            session.DestroyMenu(wintypes.HMENU(old))
+        except Exception:
+            pass
+    root._logo_popups = []
     for hwnd in handles:
         window = wintypes.HWND(hwnd)
         session.GetSystemMenu(window, True)
         menu = session.GetSystemMenu(window, False)
         if not menu:
             continue
-        for index, (command, label) in enumerate(items):
-            session.InsertMenuW(menu, index, by_position, command, label)
+        for index, item in enumerate(items):
+            if isinstance(item[0], str):
+                label, children = item[0], item[1]
+                submenu = session.CreatePopupMenu()
+                if not submenu:
+                    continue
+                root._logo_popups.append(int(submenu))
+                for child_index, child in enumerate(children):
+                    command = int(child[0])
+                    text = str(child[1])
+                    flags = by_position | (checked if len(child) > 2 and child[2] else 0)
+                    session.InsertMenuW(submenu, child_index, flags, command, text)
+                session.InsertMenuW(menu, index, by_position | popup, int(submenu), label)
+            else:
+                command = int(item[0])
+                text = str(item[1])
+                flags = by_position | (checked if len(item) > 2 and item[2] else 0)
+                session.InsertMenuW(menu, index, flags, command, text)
         session.InsertMenuW(menu, len(items), by_position | separator, 0, None)

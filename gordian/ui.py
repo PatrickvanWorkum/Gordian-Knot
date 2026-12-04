@@ -7,10 +7,10 @@ or overspent. The chart and the Apps / Activity / Schedule / Milestone tabs
 sit under them.
 
 Dialogs are separate windows. Close and Escape hide this window to the tray.
-Colors, from the logo menu or Shift+`, edits a widget's color, and a click on text
-also edits its font. Warning sound, also on that menu, picks a .wav or leaves
-the Windows beep. Both are stored in config.json. Night is the dark
-palette. The light palette is the usual one.
+Color Adjuster mode, from the logo menu or Shift+`, edits a widget's color, and
+a click on text also edits its font. Warning sound, under Settings on that menu,
+picks a .wav or leaves the Windows beep. Both are stored in config.json. Night
+is the dark palette. The light palette is the usual one.
 """
 
 from __future__ import annotations
@@ -66,6 +66,7 @@ from gordian.monitor import (
 from gordian.paths import data_dir, log_exception, project_root
 from gordian.resources import ProcessLoad, format_load
 from gordian.startmenu import install_start_menu_soon
+from gordian.startup import is_launch_on_startup, toggle_launch_on_startup
 from gordian.settings import (
     Milestone,
     Settings,
@@ -289,7 +290,8 @@ def about_message(work_minutes: float, reward_minutes: float) -> str:
     return (
         f"{work} minutes of work earns {reward} minutes of free time, counted as you go. "
         "Work counts while an allowlisted program is in front and you have used the keyboard or mouse recently. "
-        "Steam, YouTube, and games spend that time even if you step away.\n\n"
+        "Steam, YouTube, and games spend that time while you are using them. "
+        "After ten minutes with no keyboard or mouse, that stretch is neutral instead.\n\n"
         "Pause holds the balance still until you press Resume. "
         "A minute on work programs, while you are using them, asks whether to end the pause and count that minute, including the free time it earns. "
         "That question appears only while Pause is on. Answering it keeps that question quiet until an unproductive program, and then work again. "
@@ -297,8 +299,9 @@ def about_message(work_minutes: float, reward_minutes: float) -> str:
         "Cursor and Visual Studio Code share that minute. It starts over only on an unproductive program, and the pause comes back. "
         "Minimizing this window does not end the pause or restart its clock.\n\n"
         "A warning appears when Steam, YouTube, or a game is in front and free time is used up. "
-        "It plays the Windows beep. Warning sound on the logo menu can play a .wav instead. "
-        "A new program or website asks in the corner whether it counts as work. "
+        "It plays the Windows beep. Warning sound under Settings on the logo menu can play a .wav instead. "
+        "A new program or website asks in the corner whether it is Work, Neutral, or Spend. "
+        "Neutral neither earns nor spends, and is not drawn on the chart. "
         "Typing an address does not ask. The question waits until that page has loaded. "
         "Wikipedia and other reference sites count as work on their own. "
         "YouTube stays unproductive, and a tutorial video can count as work without changing the rest of YouTube. "
@@ -324,15 +327,17 @@ def about_message(work_minutes: float, reward_minutes: float) -> str:
         "The W:R under the squares changes how much free time work earns, and it asks for the password. "
         "Unlock asks for that password once. Reset time, the schedule, lists, Scan, and milestones then skip it until you press Lock. "
         "Closing the app locks it again. "
-        "The application logo opens About, Reset time, Clear history, Change password, Unlock, Warning sound, and Colors.\n\n"
+        "The application logo opens About, Settings, and Color Adjuster mode. "
+        "Settings holds Reset time, Clear history, Change password, Unlock, Warning sound, and Launch on startup.\n\n"
         "Schedule is the week. Drag down a day to set the hours, then enter a name, the W:R, and any other days. "
         "Blocks cycle through pastel colours. "
         "Lockdown on a block keeps unproductive programs closed for those hours, and new ones cannot be added.\n\n"
-        "Scan lists installed programs that look like games, stores, or media. Mark each one productive or not, then lock that choice in with the password.\n\n"
+        "Scan lists installed programs that look like games, stores, or media. Mark each one Work, Neutral, or Spend, then lock that choice in with the password. "
+        "Edit lists can reset the application lists back to the defaults.\n\n"
         "Milestone is a list of tasks. Uncomplete and completed tasks show their bonus time. "
-        "Marking one done asks for the password and adds that bonus to free time.\n\n"
-        "Colors on the logo menu, or Shift+`, lets you click anything and change its color with the wheel or a hex code. "
-        "Warning sound on that menu chooses the alert.\n\n"
+        "Marking one done asks for the password and adds that bonus to free time. Deleting a task does not.\n\n"
+        "Color Adjuster mode on the logo menu, or Shift+`, lets you click anything and change its color with the wheel or a hex code. "
+        "Warning sound under Settings chooses the alert. Launch on startup puts Gordian Knot in the Windows Startup folder.\n\n"
         f"Gordian Knot {__version__}. Reset time asks for the password and can also clear every saved day. "
         "Clear history does that on its own. Lists, the schedule, and the password stay. "
         "YouTube and other titled pages count inside the browser. Fullscreen games and games in known install folders count too."
@@ -1196,17 +1201,6 @@ class App:
         if index < 0 or index >= len(items):
             return
         item = items[index]
-        if not self.unlocked:
-            result = self._prompt(
-                "Delete task",
-                f"Remove {item.title} from the list.",
-                [("password", "Password")],
-                secret={"password"},
-            )
-            if result is None or not password_accepted(False, result["password"], self.settings.reset_password):
-                if result is not None:
-                    self._show_note("That password did not match.")
-                return
         del items[index]
         self._store_milestones(items)
         self._show_note(f"Removed {item.title}.")
@@ -1351,7 +1345,7 @@ class App:
             if not self.unlocked:
                 result = self._prompt(
                     "Lock in",
-                    "Save these programs and websites. A filled Work button counts as work. A filled Spend button spends free time.",
+                    "Save these programs and websites. Work earns, Spend spends, Neutral does neither.",
                     [("password", "Password")],
                     secret={"password"},
                 )
@@ -1360,15 +1354,17 @@ class App:
                 if not password_accepted(False, result["password"], self.settings.reset_password):
                     self._show_note("That password did not match.")
                     return
-            productive, reward = lock_choices(
+            productive, reward, neutral = lock_choices(
                 self.settings.productive_processes,
                 self.settings.reward_processes,
                 programs_marked,
+                self.settings.neutral_processes,
             )
-            productive_sites, reward_sites = lock_sites(
+            productive_sites, reward_sites, neutral_sites = lock_sites(
                 self.settings.productive_title_keywords,
                 self.settings.reward_title_keywords,
                 sites_marked,
+                self.settings.neutral_title_keywords,
             )
             if lockdown_active(self.settings.schedule, datetime.now()) and _new_unproductive(
                 programs_marked,
@@ -1381,15 +1377,25 @@ class App:
                 )
                 return
             try:
-                write_scan_lists(self.config_path, productive, reward, productive_sites, reward_sites)
+                write_scan_lists(
+                    self.config_path,
+                    productive,
+                    reward,
+                    productive_sites,
+                    reward_sites,
+                    neutral,
+                    neutral_sites,
+                )
                 self.config_mtime = self.config_path.stat().st_mtime
             except (OSError, ValueError) as exc:
                 self._show_note(f"Could not save the lists ({exc}).")
                 return
             self.settings.productive_processes = productive
             self.settings.reward_processes = reward
+            self.settings.neutral_processes = neutral
             self.settings.productive_title_keywords = productive_sites
             self.settings.reward_title_keywords = reward_sites
+            self.settings.neutral_title_keywords = neutral_sites
             box.destroy()
             self._show_note("Those programs and websites are saved.")
 
@@ -1427,23 +1433,43 @@ class App:
             self.settings.reward_processes,
             self.settings.productive_title_keywords,
             self.settings.reward_title_keywords,
+            self.settings.neutral_processes,
+            self.settings.neutral_title_keywords,
         )
         variable = tk.StringVar(value=initial)
         choices.append((program, variable))
         caption = _label(row, "", color, MUTED, 8)
-        caption.grid(row=1, column=2, columnspan=2, sticky="e", padx=(8, 0))
+        caption.grid(row=1, column=2, columnspan=3, sticky="e", padx=(8, 0))
         surfaces.append(caption)
         work = tk.Button(row, text="Work", font=(FONT, 8), bd=2, padx=8, pady=1, cursor="hand2")
+        neutral = tk.Button(row, text="Neutral", font=(FONT, 8), bd=2, padx=8, pady=1, cursor="hand2")
         spend = tk.Button(row, text="Spend", font=(FONT, 8), bd=2, padx=8, pady=1, cursor="hand2")
 
         def paint() -> None:
-            if variable.get() == "productive":
-                work.configure(bg=GREEN, fg="#ffffff", relief="sunken", font=(FONT, 8, "bold"))
-                spend.configure(bg=color, fg=MUTED, relief="raised", font=(FONT, 8))
+            choice = variable.get()
+            work.configure(
+                bg=GREEN if choice == "productive" else color,
+                fg="#ffffff" if choice == "productive" else MUTED,
+                relief="sunken" if choice == "productive" else "raised",
+                font=(FONT, 8, "bold" if choice == "productive" else "normal"),
+            )
+            neutral.configure(
+                bg=MUTED if choice == "neutral" else color,
+                fg="#ffffff" if choice == "neutral" else MUTED,
+                relief="sunken" if choice == "neutral" else "raised",
+                font=(FONT, 8, "bold" if choice == "neutral" else "normal"),
+            )
+            spend.configure(
+                bg="#7851a9" if choice == "unproductive" else color,
+                fg="#ffffff" if choice == "unproductive" else MUTED,
+                relief="sunken" if choice == "unproductive" else "raised",
+                font=(FONT, 8, "bold" if choice == "unproductive" else "normal"),
+            )
+            if choice == "productive":
                 caption.configure(text="Will count as work", fg=GREEN)
+            elif choice == "neutral":
+                caption.configure(text="Neither earns nor spends", fg=MUTED)
             else:
-                spend.configure(bg="#7851a9", fg="#ffffff", relief="sunken", font=(FONT, 8, "bold"))
-                work.configure(bg=color, fg=MUTED, relief="raised", font=(FONT, 8))
                 caption.configure(text="Will spend free time", fg="#7851a9")
 
         def choose(value: str) -> None:
@@ -1451,11 +1477,13 @@ class App:
             paint()
 
         work.configure(command=lambda: choose("productive"))
+        neutral.configure(command=lambda: choose("neutral"))
         spend.configure(command=lambda: choose("unproductive"))
         work.grid(row=0, column=2, padx=(12, 4), sticky="e")
-        spend.grid(row=0, column=3, sticky="e")
+        neutral.grid(row=0, column=3, padx=(0, 4), sticky="e")
+        spend.grid(row=0, column=4, sticky="e")
         paint()
-        for widget in (row, icon, name, meta, caption, work, spend):
+        for widget in (row, icon, name, meta, caption, work, neutral, spend):
             widget.bind("<MouseWheel>", wheel)
 
     def _start_tray(self) -> None:
@@ -1695,33 +1723,49 @@ class App:
         self._hide_ask()
         if choice == "productive":
             detail = "This video counts as work. Other YouTube still spends." if prompt.mode == "tutorial" else f"{prompt.label} counts as work."
+        elif choice == "neutral":
+            detail = f"{prompt.label} is neutral. It neither earns nor spends."
         else:
             detail = f"{prompt.label} spends free time."
         self._show_note(detail)
 
     def _save_ask(self, prompt, choice: str) -> None:
         if prompt.target == "app":
-            productive, reward = lock_choices(
+            productive, reward, neutral = lock_choices(
                 self.settings.productive_processes,
                 self.settings.reward_processes,
                 [(prompt.key, choice)],
+                self.settings.neutral_processes,
             )
             sites = self.settings.productive_title_keywords
             reward_sites = self.settings.reward_title_keywords
+            neutral_sites = self.settings.neutral_title_keywords
             self.settings.productive_processes = productive
             self.settings.reward_processes = reward
+            self.settings.neutral_processes = neutral
         else:
             productive = self.settings.productive_processes
             reward = self.settings.reward_processes
-            sites, reward_sites = pin_keyword(
+            neutral = self.settings.neutral_processes
+            sites, reward_sites, neutral_sites = pin_keyword(
                 self.settings.productive_title_keywords,
                 self.settings.reward_title_keywords,
                 prompt.key,
                 choice,
+                self.settings.neutral_title_keywords,
             )
             self.settings.productive_title_keywords = sites
             self.settings.reward_title_keywords = reward_sites
-        write_scan_lists(self.config_path, productive, reward, sites, reward_sites)
+            self.settings.neutral_title_keywords = neutral_sites
+        write_scan_lists(
+            self.config_path,
+            productive,
+            reward,
+            sites,
+            reward_sites,
+            neutral,
+            neutral_sites,
+        )
         self.config_mtime = self.config_path.stat().st_mtime
 
     def _remember_skip(self, key: str) -> None:
@@ -1898,11 +1942,11 @@ class App:
             work_text = "Work, this video"
         elif prompt.mode == "app":
             heading = prompt.label
-            question = "Is this program productive?"
+            question = "Work, Neutral, or Spend?"
             work_text = "Work"
         else:
             heading = prompt.label
-            question = "Is this productive?"
+            question = "Work, Neutral, or Spend?"
             work_text = "Work"
         head = tk.Frame(frame, bg=color)
         head.pack(anchor="w", fill="x")
@@ -1952,6 +1996,20 @@ class App:
             font=(FONT, 8, "bold"),
             cursor="hand2",
         )
+        neutral = tk.Button(
+            actions,
+            text="Neutral",
+            command=lambda: self._answer_ask(prompt, "neutral"),
+            bg=MUTED,
+            fg="#ffffff",
+            activebackground=MUTED,
+            activeforeground="#ffffff",
+            relief="raised",
+            bd=1,
+            padx=8,
+            font=(FONT, 8, "bold"),
+            cursor="hand2",
+        )
         later = tk.Button(
             actions,
             text="Not now",
@@ -1968,6 +2026,7 @@ class App:
         )
         later.pack(side="left")
         spend.pack(side="right")
+        neutral.pack(side="right", padx=(0, 6))
         work.pack(side="right", padx=(0, 6))
         self._ask_box = box
 
@@ -2173,7 +2232,7 @@ class App:
         _update(self.chart_title, text=self._chart_caption())
         note = self.notice_text or self.user_note
         if self.debug_mode:
-            debug = "Colors are on. Click anything to change its color. Choose Colors again to leave."
+            debug = "Color Adjuster is on. Click anything to change its color. Choose it again to leave."
             note = f"{debug}  {note}" if note else debug
         self._set_notice(note, RED if self.notice_text else TEXT)
 
@@ -2615,8 +2674,10 @@ class App:
         groups = (
             ("Work programs", "productive_processes", "Programs that earn free time. * matches the rest of the name."),
             ("Unproductive programs", "reward_processes", "Programs that spend free time."),
+            ("Neutral programs", "neutral_processes", "Programs that neither earn nor spend, and are not plotted."),
             ("Work websites", "productive_title_keywords", "Website names and page titles that count as work."),
             ("Unproductive websites", "reward_title_keywords", "Website names and page titles that spend free time."),
+            ("Neutral websites", "neutral_title_keywords", "Website names and page titles that neither earn nor spend."),
             ("Browsers", "browser_processes", "These are read as the website in front, not as one program."),
             ("Ignored", "ignored_processes", "These windows do not earn or spend."),
             ("Game folders", "game_path_markers", "A program in one of these folders counts as a game."),
@@ -2626,7 +2687,7 @@ class App:
         color = self._background()
         intro = _label(
             frame,
-            "Pick a group, then add or remove a line. Save writes the lists.",
+            "Pick a group, then add or remove a line. Save writes the lists. Reset lists restores the defaults.",
             color,
             TEXT,
             9,
@@ -2760,6 +2821,8 @@ class App:
                     edited["browser_processes"],
                     edited["ignored_processes"],
                     edited["game_path_markers"],
+                    edited["neutral_processes"],
+                    edited["neutral_title_keywords"],
                 )
                 self.config_mtime = self.config_path.stat().st_mtime
             except (OSError, ValueError) as exc:
@@ -2767,13 +2830,33 @@ class App:
                 return
             self.settings.productive_processes = list(edited["productive_processes"])
             self.settings.reward_processes = list(edited["reward_processes"])
+            self.settings.neutral_processes = list(edited["neutral_processes"])
             self.settings.productive_title_keywords = list(edited["productive_title_keywords"])
             self.settings.reward_title_keywords = list(edited["reward_title_keywords"])
+            self.settings.neutral_title_keywords = list(edited["neutral_title_keywords"])
             self.settings.browser_processes = list(edited["browser_processes"])
             self.settings.ignored_processes = list(edited["ignored_processes"])
             self.settings.game_path_markers = list(edited["game_path_markers"])
             box.destroy()
             self._show_note("The lists are saved.")
+
+        def reset_lists() -> None:
+            typed = "" if password is None else password.get()
+            if not password_accepted(self.unlocked, typed, self.settings.reset_password):
+                error.configure(text="That password is wrong.")
+                return
+            defaults = default_settings()
+            for key in (
+                "productive_processes",
+                "reward_processes",
+                "neutral_processes",
+                "productive_title_keywords",
+                "reward_title_keywords",
+                "neutral_title_keywords",
+            ):
+                edited[key] = list(getattr(defaults, key))
+            show_group()
+            error.configure(text="Defaults loaded. Press Save to keep them.")
 
         error.pack(anchor="w", pady=(8, 0))
         actions = tk.Frame(frame, bg=color)
@@ -2784,6 +2867,7 @@ class App:
             _label(actions, "Password", color, TEXT, 9).pack(side="left")
             password = self._field(actions, 12, secret=True)
             password.pack(side="left", padx=(8, 0))
+        self._dialog_button(actions, "Reset lists", reset_lists).pack(side="left", padx=(12, 0))
         self._dialog_button(actions, "Save", save).pack(side="right")
         self._dialog_button(actions, "Cancel", box.destroy).pack(side="right", padx=(0, 8))
         box.bind("<Escape>", lambda _event: box.destroy())
@@ -2932,15 +3016,21 @@ class App:
     def _paint_unlock(self) -> None:
         self._refresh_logo_menu()
 
-    def _logo_menu_items(self) -> list[tuple[int, str]]:
+    def _logo_menu_items(self) -> list:
         return [
             (0x0100, "About"),
-            (0x0110, "Reset time"),
-            (0x0120, "Clear history"),
-            (0x0130, "Change password"),
-            (0x0140, "Lock" if self.unlocked else "Unlock"),
-            (0x0150, "Warning sound"),
-            (0x0160, "Colors"),
+            (
+                "Settings",
+                [
+                    (0x0110, "Reset time"),
+                    (0x0120, "Clear history"),
+                    (0x0130, "Change password"),
+                    (0x0140, "Lock" if self.unlocked else "Unlock"),
+                    (0x0150, "Warning sound"),
+                    (0x0170, "Launch on startup", is_launch_on_startup()),
+                ],
+            ),
+            (0x0160, "Color Adjuster mode ( Shift + ' )"),
         ]
 
     def _refresh_logo_menu(self) -> None:
@@ -2958,25 +3048,45 @@ class App:
             0x0140: self.toggle_unlock,
             0x0150: self._edit_warning_sound,
             0x0160: self._toggle_debug,
+            0x0170: self._toggle_launch_on_startup,
         }
         action = actions.get(command)
         if action is not None:
             action()
+
+    def _toggle_launch_on_startup(self) -> None:
+        enabled = toggle_launch_on_startup()
+        self._refresh_logo_menu()
+        if enabled:
+            self._show_note("Gordian Knot will open when Windows starts.")
+        else:
+            self._show_note("Gordian Knot will no longer open when Windows starts.")
 
     def _popup_logo_menu(self, event) -> None:
         # Run the choice after the menu has closed. Opening a window from the
         # menu itself releases the menu grab and takes the application down.
         menu = tk.Menu(self.root, tearoff=0)
         menu.add_command(label="About", command=lambda: self.root.after(0, self.show_about))
-        menu.add_command(label="Reset time", command=lambda: self.root.after(0, self.reset_time))
-        menu.add_command(label="Clear history", command=lambda: self.root.after(0, self.clear_history))
-        menu.add_command(label="Change password", command=lambda: self.root.after(0, self.change_password))
-        menu.add_command(
+        settings = tk.Menu(menu, tearoff=0)
+        settings.add_command(label="Reset time", command=lambda: self.root.after(0, self.reset_time))
+        settings.add_command(label="Clear history", command=lambda: self.root.after(0, self.clear_history))
+        settings.add_command(label="Change password", command=lambda: self.root.after(0, self.change_password))
+        settings.add_command(
             label="Lock" if self.unlocked else "Unlock",
             command=lambda: self.root.after(0, self.toggle_unlock),
         )
-        menu.add_command(label="Warning sound", command=lambda: self.root.after(0, self._edit_warning_sound))
-        menu.add_command(label="Colors", command=lambda: self.root.after(0, self._toggle_debug))
+        settings.add_command(label="Warning sound", command=lambda: self.root.after(0, self._edit_warning_sound))
+        startup_var = tk.BooleanVar(value=is_launch_on_startup())
+        settings.add_checkbutton(
+            label="Launch on startup",
+            variable=startup_var,
+            command=lambda: self.root.after(0, self._toggle_launch_on_startup),
+        )
+        menu.add_cascade(label="Settings", menu=settings)
+        menu.add_command(
+            label="Color Adjuster mode ( Shift + ' )",
+            command=lambda: self.root.after(0, self._toggle_debug),
+        )
         self._logo_popup = menu
         try:
             menu.tk_popup(event.x_root, event.y_root)
@@ -3784,7 +3894,7 @@ class App:
             self.chart._draw_hover(*self.chart._frame)
         if self.debug_mode:
             self._set_notice(
-                "Colors are on. Click text to change its color and font. Choose Colors again to leave.",
+                "Color Adjuster is on. Click text to change its color and font. Choose Color Adjuster mode ( Shift + ' ) again to leave.",
                 TEXT,
             )
         else:

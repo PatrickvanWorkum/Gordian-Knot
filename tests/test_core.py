@@ -32,6 +32,7 @@ from gordian.chart import (
 )
 from gordian.formatting import format_duration, format_ratio, parse_day, parse_ratio
 from gordian.resources import ProcessLoad, format_load
+from gordian.startup import is_launch_on_startup, startup_shortcut
 from gordian.ledger import (
     AWAY_SECONDS,
     Ledger,
@@ -126,6 +127,14 @@ class ResourceTests(unittest.TestCase):
         self.assertGreaterEqual(second[1], 0.0)
 
 
+class StartupTests(unittest.TestCase):
+    def test_startup_shortcut_lives_under_startup(self) -> None:
+        link = startup_shortcut()
+        self.assertEqual(link.name, "Gordian Knot.lnk")
+        self.assertEqual(link.parent.name, "Startup")
+        self.assertIsInstance(is_launch_on_startup(), bool)
+
+
 class ClassifyTests(unittest.TestCase):
     def setUp(self) -> None:
         self.settings = default_settings()
@@ -137,6 +146,8 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(classify("steam.exe", "Steam", self.settings), "reward")
         self.assertEqual(classify("chrome.exe", "lofi hip hop - YouTube", self.settings), "reward")
         self.assertEqual(classify("chrome.exe", "Docs", self.settings), "neutral")
+        self.settings.neutral_processes = ["discord.exe"]
+        self.assertEqual(classify("Discord.exe", "", self.settings, fullscreen=True), "neutral")
         self.assertEqual(classify("Cursor.exe", "youtube notes.md - Cursor", self.settings), "productive")
         self.assertEqual(
             classify("firefox.exe", "Smiling Friends - YouTube \u2014 Mozilla Firefox", self.settings),
@@ -170,6 +181,11 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(resolve(sample("Cursor.exe", "a", 59), self.settings, Memory(), False).kind, "earn")
         self.assertEqual(resolve(sample("Cursor.exe", "a", 60), self.settings, Memory(), False).kind, "idle")
         self.assertEqual(resolve(sample("steam.exe", "Steam", 500), self.settings, Memory(), False).kind, "spend")
+        self.assertEqual(resolve(sample("steam.exe", "Steam", 600), self.settings, Memory(), False).kind, "neutral")
+        self.assertEqual(
+            resolve(sample("chrome.exe", "lofi - YouTube", 601), self.settings, Memory(), False).kind,
+            "neutral",
+        )
 
     def test_pause_remembers_steam_and_lock_keeps_spending(self) -> None:
         memory = Memory()
@@ -212,10 +228,14 @@ class ConfigTests(unittest.TestCase):
                 ["firefox.exe"],
                 ["explorer.exe"],
                 ["\\steamapps\\common\\"],
+                ["notepad.exe"],
+                ["maps"],
             )
             settings = parse_config(path)
         self.assertEqual(settings.productive_processes, ["cursor.exe"])
         self.assertEqual(settings.reward_title_keywords, ["Interactive Brokers"])
+        self.assertEqual(settings.neutral_processes, ["notepad.exe"])
+        self.assertEqual(settings.neutral_title_keywords, ["maps"])
         self.assertEqual(settings.browser_processes, ["firefox.exe"])
         self.assertEqual(settings.reset_password, "0000")
         self.assertEqual(settings.work_minutes, 25)
@@ -233,6 +253,7 @@ class ConfigTests(unittest.TestCase):
             self.skipTest("no local config.json (expected on a fresh clone)")
         settings = parse_config(path)
         self.assertEqual(settings.idle_seconds, 60)
+        self.assertEqual(settings.reward_idle_seconds, 600)
         self.assertIn("cursor.exe", settings.productive_processes)
 
 
@@ -1194,9 +1215,13 @@ class RatioAndColorTests(unittest.TestCase):
         staying, again = loaded_address(staying, hotel, "https://www.booking.com/hotel/nz/waitomo.html?sid=9")
         self.assertIn("booking.com", again)
         self.assertIsNone(consider("firefox.exe", hotel, settings, url=again))
-        productive, reward = pin_keyword([], ["youtube"], tutorial.key, "productive")
+        productive, reward, neutral = pin_keyword([], ["youtube"], tutorial.key, "productive")
         self.assertEqual(productive, [tutorial.key])
         self.assertEqual(reward, ["youtube"])
+        self.assertEqual(neutral, [])
+        _prod, _reward, marked = pin_keyword([], ["youtube"], "calendar.google.com", "neutral")
+        self.assertEqual(marked, ["calendar.google.com"])
+        self.assertEqual(_reward, ["youtube"])
 
     def test_ratio_label_and_gordian_window(self) -> None:
         from gordian.ui import about_message, is_gordian_window, password_accepted
@@ -1207,6 +1232,9 @@ class RatioAndColorTests(unittest.TestCase):
         self.assertIn("2.5:1", text)
         self.assertIn("Unlock asks for that password once", text)
         self.assertIn("The application logo opens About", text)
+        self.assertIn("Settings", text)
+        self.assertIn("Color Adjuster mode", text)
+        self.assertIn("Launch on startup", text)
         self.assertIn("Cursor and Visual Studio Code share that minute", text)
         self.assertIn("asks whether to end the pause", text)
         self.assertIn("Hide legend puts the line names away", text)
@@ -1512,13 +1540,15 @@ class RatioAndColorTests(unittest.TestCase):
             ]
         )
         self.assertEqual([(item.executable, item.reason) for item in found], [("steam.exe", "Steam")])
-        productive, reward = lock_choices(
+        productive, reward, neutral = lock_choices(
             ["cursor.exe", "steam.exe"],
             ["steam.exe"],
-            [("steam.exe", "unproductive"), ("Spotify.exe", "productive")],
+            [("steam.exe", "unproductive"), ("Spotify.exe", "productive"), ("Discord.exe", "neutral")],
+            ["old.exe"],
         )
         self.assertEqual(productive, ["cursor.exe", "Spotify.exe"])
         self.assertEqual(reward, ["steam.exe"])
+        self.assertEqual(neutral, ["old.exe", "Discord.exe"])
 
     def test_scan_lists_real_programs_and_websites(self) -> None:
         with TemporaryDirectory() as folder:
@@ -1558,13 +1588,14 @@ class RatioAndColorTests(unittest.TestCase):
         self.assertEqual(starting_choice(github, [], [], [], ["youtube"]), "productive")
         youtube = FoundProgram("youtube.com", "youtube.com", "", "Visited in Chrome", "site")
         self.assertEqual(starting_choice(youtube, [], [], [], ["youtube"]), "unproductive")
-        productive_sites, reward_sites = lock_sites(
+        productive_sites, reward_sites, neutral_sites = lock_sites(
             ["docs.google.com"],
             ["youtube"],
-            [("youtube.com", "productive"), ("github.com", "unproductive")],
+            [("youtube.com", "productive"), ("github.com", "unproductive"), ("maps.google.com", "neutral")],
         )
         self.assertEqual(productive_sites, ["docs.google.com", "youtube.com"])
         self.assertEqual(reward_sites, ["github.com"])
+        self.assertEqual(neutral_sites, ["maps.google.com"])
         path = "C:\\Games\\Steam\\steam.exe"
         payload = path.encode("mbcs") + b"\x00"
         info = bytearray(28 + len(payload))

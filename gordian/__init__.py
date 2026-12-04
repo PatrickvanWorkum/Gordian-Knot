@@ -25,7 +25,8 @@ Each second App._tick does the real work:
 2. classify.resolve turns that into a kind. A productive process, or a
    productive title keyword inside a browser, earns only while you have used
    the keyboard or mouse within idle_seconds (60). A reward process, a reward
-   title keyword such as YouTube, or a game spends even if you walk away.
+   title keyword such as YouTube, or a game spends while you use it, then
+   becomes neutral after reward_idle_seconds (600) with no input.
    Games are fullscreen windows or executables under a known install path.
    The lock screen keeps spending when the window behind it was spending, and
    stops earning when it was work. Pause is a button. It holds the balance and
@@ -63,4 +64,4 @@ Each second App._tick does the real work:
    in debug mode), and the balance keeps counting.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

@@ -6,9 +6,10 @@ exes. Their history databases are copied out (the live file is locked) and
 turned into sites. youtube.com is always included. Junk launchers, installers,
 and Windows system exes are skipped. An icon is read when Windows has one.
 
-The Work / Spend choice in the dialog is only a suggestion until Lock in.
-Programs already on the productive list start as Work. Reward-list programs,
-hinted games, and anything found only by walking a drive start as Spend.
+The Work / Neutral / Spend choice in the dialog is only a suggestion until
+Lock in. Programs already on the productive list start as Work. Reward-list
+programs, hinted games, and anything found only by walking a drive start as
+Spend. Neutral neither earns nor spends.
 """
 
 from __future__ import annotations
@@ -134,19 +135,28 @@ def lock_choices(
     productive: list[str],
     reward: list[str],
     choices: list[tuple[str, str]],
-) -> tuple[list[str], list[str]]:
+    neutral: list[str] | None = None,
+) -> tuple[list[str], list[str], list[str]]:
     productive_left = list(productive)
     reward_left = list(reward)
+    neutral_left = list(neutral or [])
     for executable, choice in choices:
         if choice == "productive":
             reward_left = [item for item in reward_left if not _specific(item, executable)]
+            neutral_left = [item for item in neutral_left if not _specific(item, executable)]
             if not matches_list(executable, productive_left):
                 productive_left.append(executable)
         elif choice == "unproductive":
             productive_left = [item for item in productive_left if not _specific(item, executable)]
+            neutral_left = [item for item in neutral_left if not _specific(item, executable)]
             if not matches_list(executable, reward_left):
                 reward_left.append(executable)
-    return productive_left, reward_left
+        elif choice == "neutral":
+            productive_left = [item for item in productive_left if not _specific(item, executable)]
+            reward_left = [item for item in reward_left if not _specific(item, executable)]
+            if not matches_list(executable, neutral_left):
+                neutral_left.append(executable)
+    return productive_left, reward_left, neutral_left
 
 
 def scan_installed() -> list[FoundProgram]:
@@ -403,19 +413,28 @@ def lock_sites(
     productive: list[str],
     reward: list[str],
     choices: list[tuple[str, str]],
-) -> tuple[list[str], list[str]]:
+    neutral: list[str] | None = None,
+) -> tuple[list[str], list[str], list[str]]:
     productive_left = list(productive)
     reward_left = list(reward)
+    neutral_left = list(neutral or [])
     for site, choice in choices:
         if choice == "productive":
             reward_left = [item for item in reward_left if not _site_hit(item, site)]
+            neutral_left = [item for item in neutral_left if not _site_hit(item, site)]
             if not any(_site_hit(item, site) for item in productive_left):
                 productive_left.append(site)
         elif choice == "unproductive":
             productive_left = [item for item in productive_left if not _site_hit(item, site)]
+            neutral_left = [item for item in neutral_left if not _site_hit(item, site)]
             if not any(_site_hit(item, site) for item in reward_left):
                 reward_left.append(site)
-    return productive_left, reward_left
+        elif choice == "neutral":
+            productive_left = [item for item in productive_left if not _site_hit(item, site)]
+            reward_left = [item for item in reward_left if not _site_hit(item, site)]
+            if not any(_site_hit(item, site) for item in neutral_left):
+                neutral_left.append(site)
+    return productive_left, reward_left, neutral_left
 
 
 def starting_choice(
@@ -424,18 +443,26 @@ def starting_choice(
     reward: list[str],
     productive_sites: list[str],
     reward_sites: list[str],
+    neutral: list[str] | None = None,
+    neutral_sites: list[str] | None = None,
 ) -> str:
     if program.kind == "site":
         if any(_site_hit(item, program.executable) for item in productive_sites):
             return "productive"
         if any(_site_hit(item, program.executable) for item in reward_sites):
             return "unproductive"
+        if any(_site_hit(item, program.executable) for item in (neutral_sites or [])):
+            return "neutral"
         if any(hint in program.executable.casefold() for hint in SITE_HINTS):
             return "unproductive"
         return "productive"
     if matches_list(program.executable, productive):
         return "productive"
-    if program.reason == "On this drive" or matches_list(program.executable, reward):
+    if matches_list(program.executable, reward):
+        return "unproductive"
+    if matches_list(program.executable, neutral or []):
+        return "neutral"
+    if program.reason == "On this drive":
         return "unproductive"
     if program.reason not in {"Installed", "Start menu"}:
         return "unproductive"

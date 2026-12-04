@@ -174,6 +174,8 @@ def consider(process: str, title: str, settings, skipped: set[str] | None = None
         return _page(title, settings, passed, url)
     from gordian.classify import classify
 
+    if matches_list(name, getattr(settings, "neutral_processes", []) or []):
+        return None
     if classify(name, title or "", settings, path=path, fullscreen=fullscreen) != "neutral":
         return None
     return Ask("app", name, _program_label(name), "app", icon_path=path)
@@ -184,23 +186,30 @@ def pin_keyword(
     reward: list[str],
     keyword: str,
     choice: str,
-) -> tuple[list[str], list[str]]:
+    neutral: list[str] | None = None,
+) -> tuple[list[str], list[str], list[str]]:
     """Add one exact title or site. A video title does not remove the broader YouTube keyword."""
     key = " ".join((keyword or "").split())
-    if not key:
-        return list(productive), list(reward)
-    folded = key.casefold()
-    if choice == "productive":
-        reward_left = [item for item in reward if item.strip().casefold() != folded]
-        productive_left = list(productive)
-        if not any(item.strip().casefold() == folded for item in productive_left):
-            productive_left.append(key)
-        return productive_left, reward_left
-    productive_left = [item for item in productive if item.strip().casefold() != folded]
+    productive_left = list(productive)
     reward_left = list(reward)
-    if not any(item.strip().casefold() == folded for item in reward_left):
-        reward_left.append(key)
-    return productive_left, reward_left
+    neutral_left = list(neutral or [])
+    if not key:
+        return productive_left, reward_left, neutral_left
+    folded = key.casefold()
+
+    def without(rows: list[str]) -> list[str]:
+        return [item for item in rows if item.strip().casefold() != folded]
+
+    def with_key(rows: list[str]) -> list[str]:
+        if any(item.strip().casefold() == folded for item in rows):
+            return rows
+        return rows + [key]
+
+    if choice == "productive":
+        return with_key(without(productive_left)), without(reward_left), without(neutral_left)
+    if choice == "neutral":
+        return without(productive_left), without(reward_left), with_key(neutral_left)
+    return without(productive_left), with_key(reward_left), without(neutral_left)
 
 
 def _page(title: str, settings, skipped: set[str], url: str = "") -> Ask | None:
@@ -214,6 +223,8 @@ def _page(title: str, settings, skipped: set[str], url: str = "") -> Ask | None:
     if "youtube" in folded and page and _tutorial(page) and page.casefold() not in skipped:
         return Ask("tutorial", page, _video_name(page), "site", url=url)
     if _hit(folded, settings.reward_title_keywords):
+        return None
+    if _hit(folded, getattr(settings, "neutral_title_keywords", []) or []):
         return None
     marker = _marker(folded, _UNPRODUCTIVE)
     if marker:

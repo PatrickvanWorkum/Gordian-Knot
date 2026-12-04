@@ -56,7 +56,8 @@ in this order:
 6. Anything else is neutral and does not move the balance.
 
 Work only earns while you have used the keyboard or mouse in the last 60
-seconds. Reward time spends even when you are idle. **Pause** holds the
+seconds. Reward time spends while you use it, then becomes neutral after
+ten minutes with no keyboard or mouse (`reward_idle_seconds`). **Pause** holds the
 balance still until you press Resume.
 
 A change to the ratio only affects time earned from then on. It never
