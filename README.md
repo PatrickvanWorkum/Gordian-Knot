@@ -2,11 +2,12 @@
 
 A Windows tray app that makes you earn your free time.
 
-Time spent on work tools or completing admin (IDEs, game engines, allowlisted sites) earns minutes.
-Other applications spent that time. When the balance hits zero, reward apps
-are warned and then closed until you have worked the overspend back.
+Time spent on work tools (IDEs, game engines, allowlisted sites) earns minutes.
+Reward apps spend that time. Neutral apps do neither. When the balance hits
+zero, reward apps are warned and then closed until you earn the overspend
+back.
 
-By default **10 minutes of work earns 10 minutes of free time** (1 : 1).
+By default **25 minutes of work earns 10 minutes of free time** (2.5 : 1).
 
 **Windows 10 / 11 only.** This app uses Windows APIs for the foreground window,
 browser address bar, tray icon, and closing programs. It will not currently run on macOS
@@ -51,9 +52,11 @@ in this order:
 2. **Work title keyword**: earns. This is how you mark a browser page as work.
 3. **Reward process** (Steam by default): spends.
 4. **Reward title keyword** (YouTube by default): spends.
-5. **Game**: spends. A game is a window that covers the whole screen, or an exe
+5. **Neutral process / title keyword**: neither earns nor spends, and is not
+   plotted on the chart.
+6. **Game**: spends. A game is a window that covers the whole screen, or an exe
    under a known install folder (Steam, Epic, GOG, and others).
-6. Anything else is neutral and does not move the balance.
+7. Anything else is also neutral and does not move the balance.
 
 Work only earns while you have used the keyboard or mouse in the last 60
 seconds. Reward time spends while you use it, then becomes neutral after
@@ -94,9 +97,14 @@ The delays live in `gordian/warning.py` as `SECOND_WARNING` and `CLOSE_AFTER`.
 ### Main window
 
 Shows the current foreground window, whether it is earning or spending, the
-balance, Pause / Resume, and the work:reward ratio (W:R). The application logo
-opens a menu for About, Reset time, Clear history, Change password, Unlock,
-Warning sound, and Colors.
+balance, Pause / Resume, and the work:reward ratio (W:R). The footer shows
+live **CPU** and **RAM** use for this process. The application logo opens:
+
+- **About**
+- **Settings** — Reset time, Clear history, Change password, Unlock / Lock,
+  Warning sound, and Launch on startup
+- **Color Adjuster mode ( Shift + ' )** — click a widget to change its color or
+  font
 
 ### Apps
 
@@ -108,22 +116,26 @@ A live feed of each stretch of time (work, reward, paused, neutral).
 
 ### Chart
 
-Today's cumulative work, reward, paused, and not-counting lines.
+Three views share the same place:
 
-- Green = productive, purple = reward, gold = paused, grey = not counting
-- Grey bands = sleep; dark red = shutdown; pink = clock changed while running
-- Scroll to zoom, drag to pan, double-click or Fit to show the whole day
+- **Time series** — cumulative productive and unproductive lines over the full
+  history. Click a legend name to hide a line; **Hide legend** puts the names
+  away.
+- **Tracker** — free time left as a single line, coloured from empty (red) to
+  plenty (green), with a yellow tint over paused stretches. No legend on this
+  view.
+- **Map** — treemap of work (green) and unproductive time (red). The blocks
+  start equal; work grows with the W:R. When free time is below zero, the red
+  block grows exponentially with overspend. Programs fill each block in
+  squares. YouTube videos share one square labeled **YT**.
+
+Shared chart controls:
+
+- Grey bands = sleep; dark red = shutdown; light blue = free-time reset
+- Scroll to zoom, drag to pan, double-click or Fit to show the whole range
 - Narrow the view to a date range (for example `6 Aug` to `17 Aug`)
-- Click a legend name to hide that line; **Hide legend** puts the names away
 - **Reload** rereads saved days from disk
-
-### Map
-
-A second plot beside the time series (treemap style). Work is green,
-unproductive time is red. The blocks start equal; work grows with the W:R.
-When free time is below zero, the red block grows exponentially with
-overspend. Programs fill each block in squares. YouTube videos share one
-square labeled **YT**.
+- Hover shows the clock time plus productive / unproductive or free-time values
 
 ### Schedule
 
@@ -138,33 +150,42 @@ which days it covers. A block can:
 ### Scan
 
 Finds installed programs and sites in your browser history (Chrome, Edge,
-Brave, Vivaldi, Opera, Firefox) so you can sort each one into Work or Spend,
-then lock the choice in with the password. Scan may take a while and looks
-across fixed and removable drives.
+Brave, Vivaldi, Opera, Firefox) so you can sort each one into **Work**,
+**Neutral**, or **Spend**, then lock the choice in with the password. Scan may
+take a while and looks across fixed and removable drives.
 
 ### Ask
 
-When an unknown program or website appears, a small corner window asks whether
-it counts as work. Typing an address does not ask; the question waits until
-the page has loaded. Wikipedia and other reference sites count as work on
-their own. YouTube stays unproductive, but a tutorial video can be marked as
-work without changing the rest of YouTube.
+When an unknown program or website appears, a small corner window asks
+**Work**, **Neutral**, or **Spend**. Typing an address does not ask; the
+question waits until the page has loaded. Wikipedia and other reference sites
+count as work on their own. YouTube stays unproductive, but a tutorial video
+can be marked as work without changing the rest of YouTube.
+
+### Edit lists
+
+Edit Work, Unproductive, and Neutral programs and websites (plus browsers,
+ignored processes, and game folders). **Reset lists** restores the default
+application lists.
 
 ### Milestones
 
 Tasks that add bonus free time when you mark them done (password protected).
+Deleting a task does not ask for the password.
 
 ### Tray
 
 Left-click or use the tray menu for Show, About, Pause, Edit lists, Reset,
 Clear history, password, Unlock, Open data folder, and Quit.
 
-### Themes and sound
+### Themes, sound, and startup
 
 - **Night mode** for a dark UI
-- **Warning sound**: Windows beep by default, or pick a `.wav` from the logo menu
-- **Colors** (logo menu) or debug mode (**Shift+`**): click a widget to change
-  its color or font
+- **Warning sound**: Windows beep by default, or pick a `.wav` under Settings
+- **Color Adjuster mode ( Shift + ' )**: click a widget to change its color or
+  font
+- **Launch on startup**: under Settings; adds or removes a Windows Startup
+  shortcut
 
 ### Unlock
 
@@ -175,8 +196,9 @@ The password is a speed bump for your own impulses, not security.
 ## The password
 
 Reset time, ratio changes, schedule edits, Scan lock-in, completing a
-milestone, and related edits ask for a password. The default is `0000`. It is
-stored in plain text in `config.json` on purpose.
+milestone, Reset lists, and related edits ask for a password. Deleting a
+milestone does not. The default is `0000`. It is stored in plain text in
+`config.json` on purpose.
 
 **Reset time** clears free time (and can clear every saved day when you choose).
 **Clear history** clears saved days on its own. Lists, the schedule, and the
@@ -244,7 +266,8 @@ The window is plain tkinter. Charts are drawn on a tk Canvas.
 | `ask.py` | Corner prompt for unknown apps and sites |
 | `settings.py` | Reading and writing `config.json` |
 | `paths.py` | File locations and the checked save |
-| `branding.py`, `startmenu.py` | Branded exe and Start menu shortcut |
+| `branding.py`, `startmenu.py`, `startup.py` | Branded exe, Start menu, Launch on startup |
+| `resources.py` | Live CPU and RAM readout for this process |
 | `sound.py`, `favicon.py` | Warning sound and site icons |
 
 ## Tests
@@ -257,4 +280,4 @@ The window is plain tkinter. Charts are drawn on a tk Canvas.
 
 MIT. See [LICENSE](LICENSE).
 
-Version `0.1.0`.
+Version `0.2.0`.
